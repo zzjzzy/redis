@@ -678,6 +678,8 @@ static int __redisAsyncHandleConnect(redisAsyncContext *ac) {
     int completed = 0;
     redisContext *c = &(ac->c);
 
+    // redisCheckConnectDone有可能completed=0，但是返回REDIS_OK，因为有可能检测到是连接正在进行中，没有错误
+    // 这种情况if和else if都走不到，会等下一次定时任务再检查
     if (redisCheckConnectDone(c, &completed) == REDIS_ERR) {
         /* Error! */
         if (redisCheckSocketError(c) == REDIS_ERR)

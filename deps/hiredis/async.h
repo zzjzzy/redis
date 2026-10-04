@@ -90,6 +90,10 @@ typedef struct redisAsyncContext {
 
     /* Called when either the connection is terminated due to an error or per
      * user request. The status is set accordingly (REDIS_OK, REDIS_ERR). */
+    /* __redisRunDisconnectCallback会调用，__redisRunDisconnectCallback调用流程:
+     * __redisAsyncFree -> __redisRunDisconnectCallback
+     * __redisAsyncFree的调用在语雀有梳理，搜索关键字【__redisAsyncFree 有4处调用】
+     * */
     redisDisconnectCallback *onDisconnect;
 
     /* Called when the first write event was received. */

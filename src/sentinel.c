@@ -162,8 +162,20 @@ typedef struct instanceLink {
     mstime_t cc_conn_time; /* cc connection time. */
     mstime_t pc_conn_time; /* pc connection time. */
     mstime_t pc_last_activity; /* Last time we received any message. */
+    /* 看sentinelPingReplyCallback注释，这个字段是在回复pong后更新的
+     * 这个和act_ping_time的区别是，act_ping_time是在发送ping成功后更新，但是如果对端网络一次，ping都发不出去，act_ping_time可能一直不更新
+     * 这么说的话，last_avail_time和act_ping_time的作用好像差不多？
+     * 不同之处需要看sentinelCheckSubjectivelyDown对这两个字段的使用，哦，我明白了
+     * 比如正常收到pong后，act_ping_time会被更新为0，如果后续ping一直发送失败，act_ping_time就一直是0
+     * 这种情况就只能用last_avail_time判断，也就是sentinelCheckSubjectiveDown里的【if (ri->link->act_ping_time)】判断
+     * */
     mstime_t last_avail_time; /* Last time the instance replied to ping with
                                  a reply we consider valid. */
+    /* act_ping_time和last_ping_time的区别（看sentinelSendPing就知道了）：
+     * last_ping_time是发送一次ping就会更新，act_ping_time是上次act_ping_time为0才会更新，
+     * 而act_ping_time=0是在收到pong时更新。
+     * 所以last_ping_time代表了最近一次发送ping的时间，act_ping_time代表最后一次收到pong后发送ping的时间，这个时间之后还没收到pong
+     * */
     mstime_t act_ping_time;   /* Time at which the last pending ping (no pong
                                  received after it) was sent. This field is
                                  set to 0 when a pong is received, and set again
@@ -2516,6 +2528,8 @@ void sentinelReconnectInstance(sentinelRedisInstance *ri) {
             */
             redisAsyncSetConnectCallback(link->cc,
                     sentinelLinkEstablishedCallback);
+            // sentinelDisconnectCallback会被赋值到redisAsyncContext.onDisconnect上
+            // redisAsyncContext.onDisconnect的调用时机见此字段注释
             redisAsyncSetDisconnectCallback(link->cc,
                     sentinelDisconnectCallback);
             sentinelSendAuthIfNeeded(ri,link->cc);
@@ -3251,9 +3265,10 @@ void sentinelSendPeriodicCommands(sentinelRedisInstance *ri) {
     }
 
     /* Send PING to all the three kinds of instances. */
-    /*看last_ping_time的注释，last_ping_time是用来避免fail期间发送过多的ping命令，
+    /* 看last_ping_time的注释，last_ping_time是用来避免fail期间发送过多的ping命令，
      * 因为这个方法是定时任务触发的，定时任务可能每10ms就执行一次，如果对端下线，last_pong_time会一直是旧值
      * 那(now - ri->link->last_pong_time) > ping_period就会一直成立，如果没有后面那个判断，就会导致ping命令每10ms就会发送一次
+     * 根据上面的ping_period的赋值，ping_period/2大概是500ms，这样就可以控制ping最快也要500ms发送一次。
      * */
     if ((now - ri->link->last_pong_time) > ping_period &&
                (now - ri->link->last_ping_time) > ping_period/2) {
@@ -4628,6 +4643,7 @@ void sentinelCheckSubjectivelyDown(sentinelRedisInstance *ri) {
     mstime_t elapsed = 0;
 
     // 看act_ping_time注释，收到pong时act_ping_time会重置为0，所以如果act_ping_time有值，就是发送ping后没有正常收到pong
+    // act_ping_time和last_avail_time注释的区别看这两个字段注释
     if (ri->link->act_ping_time)
         elapsed = mstime() - ri->link->act_ping_time;
     else if (ri->link->disconnected)
