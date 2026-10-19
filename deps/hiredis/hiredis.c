@@ -760,6 +760,7 @@ void redisFree(redisContext *c) {
         return;
 
     if (c->funcs && c->funcs->close) {
+        // c.funcs.close就是redisNetClose，redisNetClose里会系统调用close方法关闭socket。
         c->funcs->close(c);
     }
 

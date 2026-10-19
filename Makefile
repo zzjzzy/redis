@@ -23,7 +23,7 @@ myhiredis:
 # 关闭功能sudo pfctl -d
 mocknetblock:
 	echo "block drop on lo0 proto tcp from 127.0.0.1 port 6379 to any" | sudo pfctl -a com.apple/lo_drop_reply -f -
-	# 关闭回包后，再kill掉master，模拟master下线，由于不会收到fin包，不会立即触发读时间，现象和不kill是一样的
+	# 关闭回包后，再kill掉master，模拟master下线，由于不会收到fin包，不会立即触发读事件，现象和不kill是一样的
 	#lsof -t -iTCP:6379 -sTCP:LISTEN | xargs kill
 	# echo "block drop on lo0 proto tcp from any to 127.0.0.1 port 6379" | sudo pfctl -a com.apple/lo_drop -f -
 

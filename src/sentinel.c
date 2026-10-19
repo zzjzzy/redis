@@ -162,8 +162,8 @@ typedef struct instanceLink {
     mstime_t cc_conn_time; /* cc connection time. */
     mstime_t pc_conn_time; /* pc connection time. */
     mstime_t pc_last_activity; /* Last time we received any message. */
-    /* 看sentinelPingReplyCallback注释，这个字段是在回复pong后更新的
-     * 这个和act_ping_time的区别是，act_ping_time是在发送ping成功后更新，但是如果对端网络一次，ping都发不出去，act_ping_time可能一直不更新
+    /* 看sentinelPingReplyCallback代码，这个字段是在回复pong后更新的
+     * 这个和act_ping_time的区别是，act_ping_time是在发送ping成功后更新，但是如果对端网络异常，ping都发不出去，act_ping_time可能一直不更新
      * 这么说的话，last_avail_time和act_ping_time的作用好像差不多？
      * 不同之处需要看sentinelCheckSubjectivelyDown对这两个字段的使用，哦，我明白了
      * 比如正常收到pong后，act_ping_time会被更新为0，如果后续ping一直发送失败，act_ping_time就一直是0
@@ -175,6 +175,7 @@ typedef struct instanceLink {
      * last_ping_time是发送一次ping就会更新，act_ping_time是上次act_ping_time为0才会更新，
      * 而act_ping_time=0是在收到pong时更新。
      * 所以last_ping_time代表了最近一次发送ping的时间，act_ping_time代表最后一次收到pong后发送ping的时间，这个时间之后还没收到pong
+     * act_ping_time也可以理解为在途ping，也就是发出去ping后还没收到pong的那个ping的发送时间
      * */
     mstime_t act_ping_time;   /* Time at which the last pending ping (no pong
                                  received after it) was sent. This field is
@@ -4661,6 +4662,11 @@ void sentinelCheckSubjectivelyDown(sentinelRedisInstance *ri) {
         ri->link->act_ping_time != 0 && /* There is a pending ping... */
         /* The pending ping is delayed, and we did not receive
          * error replies as well. */
+        /* sentinel_min_link_reconnect_period：两次重连之间的最小间隔（默认15s），
+         * 连接建立后必须存活超过该时间才允许因低活动而断链重连，避免频繁重连抖动。
+         * 超过半个down_after_period仍未收到pong时，抢在SDOWN判定前主动断链重连
+         * （下面instanceLinkCloseConnection清空ri.link.cc，就会触发重连），
+         * 把剩余半程时间留给新连接完成一次ping/pong，避免链路异常导致的SDOWN误判。 */
         (mstime() - ri->link->act_ping_time) > (ri->down_after_period/2) &&
         (mstime() - ri->link->last_pong_time) > (ri->down_after_period/2))
     {
@@ -4680,6 +4686,7 @@ void sentinelCheckSubjectivelyDown(sentinelRedisInstance *ri) {
          sentinel_min_link_reconnect_period &&
         (mstime() - ri->link->pc_last_activity) > (sentinel_publish_period*3))
     {
+        // 这个有需要再看，是pubsub相关的
         instanceLinkCloseConnection(ri->link,ri->link->pc);
     }
 
@@ -4689,6 +4696,7 @@ void sentinelCheckSubjectivelyDown(sentinelRedisInstance *ri) {
      * 2) We believe it is a master, it reports to be a slave for enough time
      *    to meet the down_after_period, plus enough time to get two times
      *    INFO report from the instance. */
+    // 这个if第一个判断条件好理解，后两个判断条件等有需要了再看吧
     if (elapsed > ri->down_after_period ||
         (ri->flags & SRI_MASTER &&
          ri->role_reported == SRI_SLAVE &&
