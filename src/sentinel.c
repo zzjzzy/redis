@@ -4842,8 +4842,11 @@ void sentinelAskMasterStateToOtherSentinels(sentinelRedisInstance *master, int f
          * 1) We believe it is down, or there is a failover in progress.
          * 2) Sentinel is connected.
          * 3) We did not receive the info within SENTINEL_ASK_PERIOD ms. */
+        // 这里判断是的master->flags，和循环里的变量没关系，但是这里还是用的continue，
+        // 是为了保留前面几行代码可以在每个sentinel都执行一遍
         if ((master->flags & SRI_S_DOWN) == 0) continue;
         if (ri->link->disconnected) continue;
+        // SENTINEL_ASK_FORCED的作用就是不受sentinel_ask_period限制
         if (!(flags & SENTINEL_ASK_FORCED) &&
             mstime() - ri->last_master_down_reply_time < sentinel_ask_period)
             continue;
@@ -4853,6 +4856,8 @@ void sentinelAskMasterStateToOtherSentinels(sentinelRedisInstance *master, int f
         retval = redisAsyncCommand(ri->link->cc,
                     sentinelReceiveIsMasterDownReply, ri,
                     "%s is-master-down-by-addr %s %s %llu %s",
+                    // 下面这些参数都是为了构造SENTINEL IS-MASTER-DOWN-BY-ADDR命令，是上面这个字符串的format参数
+                    // 命令示例：SENTINEL is-master-down-by-addr 127.0.0.1 6379 0 *
                     sentinelInstanceMapCommand(ri,"SENTINEL"),
                     announceSentinelAddr(master->addr), port,
                     sentinel.current_epoch,
