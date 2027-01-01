@@ -4954,7 +4954,9 @@ int sentinelLeaderIncr(dict *counters, char *runid) {
  * To be a leader for a given epoch, we should have the majority of
  * the Sentinels we know (ever seen since the last SENTINEL RESET) that
  * reported the same instance as leader for the same epoch. */
-/* 这个就是选举leader */
+/* 这个就是选举leader
+ * 根据master.sentinels中记录的每个sentinel的投票结果看选哪个。
+ */
 char *sentinelGetLeader(sentinelRedisInstance *master, uint64_t epoch) {
     dict *counters;
     dictIterator *di;
@@ -5229,7 +5231,11 @@ sentinelRedisInstance *sentinelSelectSlave(sentinelRedisInstance *master) {
     mstime_t max_master_down_time = 0;
 
     if (master->flags & SRI_S_DOWN)
+        // 方便表述：t1 = mstime() - master->s_down_since_time; t2=master->down_after_period * 10;
+        // 这里计算的是从当前sentinel看，这个master已经主观下线多久了，如果master真的有问题，那说明master已经挂了t1时间了
         max_master_down_time += mstime() - master->s_down_since_time;
+    // 这个是留给slave的宽限时间，如果master真的挂了，那slave->master_link_down_time至少已经和master断联t1时间
+    // 然后在这个基础上，再看slave是不是已经和master断联t2时间了，如果是，说明slave在master挂之前可能就已经断联很久了，不适合作为新的master。
     max_master_down_time += master->down_after_period * 10;
 
     di = dictGetIterator(master->slaves);
@@ -5238,6 +5244,7 @@ sentinelRedisInstance *sentinelSelectSlave(sentinelRedisInstance *master) {
         sentinelRedisInstance *slave = dictGetVal(de);
         mstime_t info_validity_time;
 
+        // slave也下线了，不能选这个slave
         if (slave->flags & (SRI_S_DOWN|SRI_O_DOWN)) continue;
         if (slave->link->disconnected) continue;
         if (mstime() - slave->link->last_avail_time > sentinel_ping_period*5) continue;
@@ -5251,6 +5258,8 @@ sentinelRedisInstance *sentinelSelectSlave(sentinelRedisInstance *master) {
         else
             info_validity_time = sentinel_info_period*3;
         if (mstime() - slave->info_refresh > info_validity_time) continue;
+        // 如果一个 slave 与 master 的复制连接已经断开了太久，就认为它的数据太旧（落后太多），
+        // 不适合被提升为新 master，直接跳过。
         if (slave->master_link_down_time > max_master_down_time) continue;
         instance[instances++] = slave;
     }
@@ -5265,6 +5274,7 @@ sentinelRedisInstance *sentinelSelectSlave(sentinelRedisInstance *master) {
 }
 
 /* ---------------- Failover state machine implementation ------------------- */
+// 这个方法的参数是master
 void sentinelFailoverWaitStart(sentinelRedisInstance *ri) {
     char *leader;
     int isleader;
