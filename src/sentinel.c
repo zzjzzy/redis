@@ -4103,6 +4103,7 @@ NULL
         /* Reply with a three-elements multi-bulk reply:
          * down state, leader, vote epoch. */
         addReplyArrayLen(c,3);
+        // 根据前面isdown的判断条件可知，这里返回的是当前sentinel节点判断的master主观下线结果。
         addReply(c, isdown ? shared.cone : shared.czero);
         addReplyBulkCString(c, leader ? leader : "*");
         addReplyLongLong(c, (long long)leader_epoch);
@@ -4742,6 +4743,7 @@ void sentinelCheckObjectivelyDown(sentinelRedisInstance *master) {
         while((de = dictNext(di)) != NULL) {
             sentinelRedisInstance *ri = dictGetVal(de);
 
+            // sentinelReceiveIsMasterDownReply方法会根据请求的sentinel节点结果更新STR_MASTER_DOWN
             if (ri->flags & SRI_MASTER_DOWN) quorum++;
         }
         dictReleaseIterator(di);
@@ -4767,13 +4769,13 @@ void sentinelCheckObjectivelyDown(sentinelRedisInstance *master) {
 /* Receive the SENTINEL is-master-down-by-addr reply, see the
  * sentinelAskMasterStateToOtherSentinels() function for more information. */
 /*
- * 返回结果包含三个参数，如下所示：
-·down_state：目标Sentinel节点对于主节点的下线判断，1是下线，0是
+ * SENTINEL is-master-down-by-addr命令返回的结果包含三个参数：
+down_state：请求的Sentinel节点对于主节点的下线判断（主观判断），1是下线，0是
 在线。
-·leader_runid：当leader_runid等于“*”时，代表返回结果是用来做主节点
-是否不可达，当leader_runid等于具体的runid，代表目标节点同意runid成为
-领导者。
-·leader_epoch：领导者纪元
+leader_runid：当leader_runid等于“*”时，表示请求的这个sentinel还没有投票选举leader，
+此时只有down_state可用，表示请求的这个sentinel对master的主观下线判断。
+当leader_runid等于具体的runid，代表目标节点同意runid成为领导者。
+leader_epoch：领导者纪元，返回*时此值为0，否则表示这个runid(leader)的纪元
  * */
 void sentinelReceiveIsMasterDownReply(redisAsyncContext *c, void *reply, void *privdata) {
     sentinelRedisInstance *ri = privdata;
@@ -4793,11 +4795,13 @@ void sentinelReceiveIsMasterDownReply(redisAsyncContext *c, void *reply, void *p
         r->element[2]->type == REDIS_REPLY_INTEGER)
     {
         ri->last_master_down_reply_time = mstime();
+        // 更新ri这个sentinel节点对于master下线判断的结果
         if (r->element[0]->integer == 1) {
             ri->flags |= SRI_MASTER_DOWN;
         } else {
             ri->flags &= ~SRI_MASTER_DOWN;
         }
+        // 返回的runid不是*，表示ri这个sentinel节点已经参与了选举leader投票
         if (strcmp(r->element[1]->str,"*")) {
             /* If the runid in the reply is not "*" the Sentinel actually
              * replied with a vote. */
@@ -4899,6 +4903,7 @@ char *sentinelVoteLeader(sentinelRedisInstance *master, uint64_t req_epoch, char
     }
 
     // TODO PRV2 既然上面会判断if (req_epoch > sentinel.current_epoch)，那这里【sentinel.current_epoch <= req_epoch】一定为true。
+    // 初始master.leader_epoch=0, req_epoch=1, 所以肯定可以进入这个分支，也就是将请求的req_runid选举为leader
     if (master->leader_epoch < req_epoch && sentinel.current_epoch <= req_epoch)
     {
         // 由于这里会更新master.leader_epoch，所以即使sentinelVoteLeader重复调用了，【master.leader_epoch<req_epoch】大概率不成立，不会走到这个if分支
